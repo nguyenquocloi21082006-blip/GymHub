@@ -12,6 +12,7 @@ import { ClassDetailPage } from '@/pages/ClassDetailPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { RegisterPage } from '@/pages/RegisterPage'
 import { AdminSessionsPage } from '@/pages/AdminSessionsPage'
+import { AdminReportsPage } from '@/pages/AdminReportsPage'
 import { TrainerSchedulePage } from '@/pages/TrainerSchedulePage'
 import { RoleSectionPage } from '@/pages/RoleSectionPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
@@ -180,21 +181,7 @@ export function App() {
               }
             />
             <Route path="sessions" element={<AdminSessionsPage />} />
-            <Route
-              path="reports"
-              element={
-                <RoleSectionPage
-                  milestone="Mốc 3 · Admin"
-                  title="Báo cáo Lấp đầy & Chuyên cần"
-                  description="Thống kê tỉ lệ lấp đầy lớp và số lượt tham gia / vắng mặt."
-                  endpoints={['GET /api/admin/reports/attendance']}
-                  checklist={[
-                    'Hiển thị bảng thống kê + trạng thái loading / empty / error',
-                    'Responsive chuẩn 375px / 768px / 1280px',
-                  ]}
-                />
-              }
-            />
+            <Route path="reports" element={<AdminReportsPage />} />
           </Route>
         </Routes>
       </BrowserRouter>

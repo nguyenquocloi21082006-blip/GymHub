@@ -1,11 +1,14 @@
+import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { ArrowLeft, Calendar, Clock, MapPin, UserCheck, Users } from 'lucide-react'
 import { useClassTypeBySlug, useSessions } from '@/features/classes/hooks/use-classes'
 import { useAuthStore } from '@/features/auth/store/auth.store'
+import { useJoinWaitlist, useLeaveWaitlist, useMyWaitlist } from '@/features/waitlist/hooks/use-waitlist'
+import { ApiError } from '@/shared/api/api-error'
 import { NotFoundPage } from './NotFoundPage'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Badge } from '@/shared/ui/badge'
-import { buttonVariants } from '@/shared/ui/button'
+import { Button, buttonVariants } from '@/shared/ui/button'
 
 function formatTimeRange(startsAt: string, endsAt: string): string {
   const start = new Date(startsAt)
@@ -26,8 +29,35 @@ function formatTimeRange(startsAt: string, endsAt: string): string {
 export function ClassDetailPage() {
   const { slug } = useParams<{ slug: string }>()
   const user = useAuthStore((s) => s.user)
+  const isMember = user?.role === 'Member'
   const { data: classType, isLoading } = useClassTypeBySlug(slug)
   const { data: sessionsData } = useSessions(slug ? { type: slug } : {})
+  const { data: myWaitlist = [] } = useMyWaitlist(isMember)
+  const joinWaitlist = useJoinWaitlist()
+  const leaveWaitlist = useLeaveWaitlist()
+  const [waitlistFeedback, setWaitlistFeedback] = useState<{ sessionId: string; text: string; isError: boolean } | null>(null)
+
+  const handleJoinWaitlist = async (sessionId: string) => {
+    setWaitlistFeedback(null)
+    try {
+      const res = await joinWaitlist.mutateAsync(sessionId)
+      setWaitlistFeedback({ sessionId, text: res.message, isError: false })
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : 'Không thể vào hàng chờ lúc này.'
+      setWaitlistFeedback({ sessionId, text: message, isError: true })
+    }
+  }
+
+  const handleLeaveWaitlist = async (sessionId: string) => {
+    setWaitlistFeedback(null)
+    try {
+      const res = await leaveWaitlist.mutateAsync(sessionId)
+      setWaitlistFeedback({ sessionId, text: res.message, isError: false })
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : 'Không thể rời hàng chờ lúc này.'
+      setWaitlistFeedback({ sessionId, text: message, isError: true })
+    }
+  }
 
   if (isLoading) {
     return <Card className="h-64 animate-pulse bg-muted/40" />
@@ -95,43 +125,82 @@ export function ClassDetailPage() {
               <div className="space-y-2.5">
                 {upcomingSessions.map((session) => {
                   const isFull = session.bookedCount >= session.capacity
+                  const waitlistEntry = myWaitlist.find((w) => w.sessionId === session.id)
+                  const sessionNotice =
+                    waitlistFeedback?.sessionId === session.id ? waitlistFeedback : null
                   return (
                     <div
                       key={session.id}
-                      className="flex flex-col items-start justify-between gap-3 rounded-xl border p-4 sm:flex-row sm:items-center"
+                      className="space-y-2 rounded-xl border p-4"
                     >
-                      <div className="space-y-1 text-sm">
-                        <div className="flex flex-wrap items-center gap-2 font-medium">
-                          <Calendar className="size-4 text-primary" />
-                          <span>{formatTimeRange(session.startsAt, session.endsAt)}</span>
-                          <Badge variant={isFull ? 'destructive' : 'secondary'}>
-                            {session.bookedCount}/{session.capacity} chỗ{isFull ? ' · Đã đầy' : ''}
-                          </Badge>
+                      <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+                        <div className="space-y-1 text-sm">
+                          <div className="flex flex-wrap items-center gap-2 font-medium">
+                            <Calendar className="size-4 text-primary" />
+                            <span>{formatTimeRange(session.startsAt, session.endsAt)}</span>
+                            <Badge variant={isFull ? 'destructive' : 'secondary'}>
+                              {session.bookedCount}/{session.capacity} chỗ{isFull ? ' · Đã đầy' : ''}
+                            </Badge>
+                            {waitlistEntry && (
+                              <Badge variant="outline">
+                                Hàng chờ #{waitlistEntry.position}/{waitlistEntry.totalWaiting}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                            <span className="inline-flex items-center gap-1">
+                              <UserCheck className="size-3.5" />
+                              {session.trainerName}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="size-3.5" />
+                              {session.room}
+                            </span>
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                          <span className="inline-flex items-center gap-1">
-                            <UserCheck className="size-3.5" />
-                            {session.trainerName}
-                          </span>
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="size-3.5" />
-                            {session.room}
-                          </span>
-                        </div>
+                        {isMember && isFull ? (
+                          waitlistEntry ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={leaveWaitlist.isPending}
+                              onClick={() => void handleLeaveWaitlist(session.id)}
+                            >
+                              {leaveWaitlist.isPending ? 'Đang xử lý...' : 'Rời hàng chờ'}
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={joinWaitlist.isPending}
+                              onClick={() => void handleJoinWaitlist(session.id)}
+                            >
+                              {joinWaitlist.isPending ? 'Đang xử lý...' : 'Vào hàng chờ'}
+                            </Button>
+                          )
+                        ) : (
+                          <Link
+                            to={isMember ? '/member/schedule' : '/login'}
+                            className={buttonVariants({
+                              variant: isFull ? 'outline' : 'default',
+                              size: 'sm',
+                            })}
+                          >
+                            {isMember
+                              ? 'Đến trang đặt chỗ'
+                              : 'Đăng nhập để đặt chỗ'}
+                          </Link>
+                        )}
                       </div>
-                      <Link
-                        to={user?.role === 'Member' ? '/member/schedule' : '/login'}
-                        className={buttonVariants({
-                          variant: isFull ? 'outline' : 'default',
-                          size: 'sm',
-                        })}
-                      >
-                        {user?.role === 'Member'
-                          ? isFull
-                            ? 'Xem hàng chờ'
-                            : 'Đến trang đặt chỗ'
-                          : 'Đăng nhập để đặt chỗ'}
-                      </Link>
+                      {sessionNotice && (
+                        <p
+                          className={`text-xs ${
+                            sessionNotice.isError ? 'text-destructive' : 'text-emerald-700'
+                          }`}
+                        >
+                          {sessionNotice.text}
+                        </p>
+                      )}
                     </div>
                   )
                 })}
