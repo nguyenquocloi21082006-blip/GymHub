@@ -74,6 +74,10 @@ public sealed class GymHubDbContext(DbContextOptions<GymHubDbContext> options)
             b.ToTable(t => t.HasCheckConstraint("ck_memberships_final_price", "final_price >= 0"));
             b.Property(x => x.Status).HasDefaultValue(MembershipStatus.PendingPayment);
             b.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            b.HasOne<Membership>().WithMany().HasForeignKey(x => x.ExtendedIntoMembershipId)
+                .OnDelete(DeleteBehavior.SetNull);
+            b.HasIndex(x => x.ExtendedIntoMembershipId)
+                .HasDatabaseName("idx_memberships_extended_into");
             b.HasIndex(x => new { x.MemberId, x.Status })
                 .HasDatabaseName("idx_memberships_member_status");
         });

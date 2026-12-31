@@ -22,7 +22,7 @@ namespace GymHub.Infrastructure.Persistence.Migrations
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "booking_status", new[] { "Booked", "Cancelled", "CheckedIn", "NoShow", "Waitlisted" });
-            NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "membership_status", new[] { "Active", "Expired", "PendingPayment" });
+            NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "membership_status", new[] { "Active", "Expired", "Extended", "PendingPayment" });
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "user_role", new[] { "Admin", "Member", "Trainer" });
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
@@ -277,6 +277,10 @@ namespace GymHub.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("end_date");
 
+                    b.Property<Guid?>("ExtendedIntoMembershipId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("extended_into_membership_id");
+
                     b.Property<decimal>("FinalPrice")
                         .HasColumnType("numeric(12,0)")
                         .HasColumnName("final_price");
@@ -300,6 +304,9 @@ namespace GymHub.Infrastructure.Persistence.Migrations
                         .HasColumnName("status");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ExtendedIntoMembershipId")
+                        .HasDatabaseName("idx_memberships_extended_into");
 
                     b.HasIndex("PlanId");
 
@@ -492,6 +499,11 @@ namespace GymHub.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("GymHub.Domain.Entities.Membership", b =>
                 {
+                    b.HasOne("GymHub.Domain.Entities.Membership", null)
+                        .WithMany()
+                        .HasForeignKey("ExtendedIntoMembershipId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("GymHub.Domain.Entities.Member", null)
                         .WithMany()
                         .HasForeignKey("MemberId")

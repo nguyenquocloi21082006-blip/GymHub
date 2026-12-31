@@ -74,7 +74,46 @@ public sealed class MembershipService(
         var now = _clock.GetUtcNow();
         var today = ToVietnamDate(now);
 
-        var membership = MembershipFactory.Create(member.Id, plan, today, pricingStrategy, now);
+        var existingRecords = await membershipRepository.GetByMemberIdAsync(memberId, ct) ?? [];
+
+        if (existingRecords.Any(r => r.Membership.Status == MembershipStatus.PendingPayment))
+        {
+            throw new ConflictException(
+                "Bạn đang có một đơn đăng ký gói tập chờ thanh toán. Vui lòng hoàn tất thanh toán tại quầy trước khi đăng ký thêm.");
+        }
+
+        var activeMembership = existingRecords
+            .Select(r => r.Membership)
+            .Where(m => m.Status == MembershipStatus.Active && m.EndDate >= today)
+            .OrderByDescending(m => m.EndDate)
+            .FirstOrDefault();
+
+        var startDate = today;
+        Guid? extendedIntoMembershipId = null;
+
+        if (activeMembership is not null)
+        {
+            var alreadyExtended = existingRecords.Any(r =>
+                r.Membership.Status == MembershipStatus.Extended &&
+                r.Membership.ExtendedIntoMembershipId == activeMembership.Id);
+
+            if (alreadyExtended)
+            {
+                throw new ConflictException(
+                    $"Gói tập hiện tại của bạn (hết hạn {activeMembership.EndDate:dd/MM/yyyy}) đã được gia hạn cộng nối 1 lần. Vui lòng đợi gói hiện tại hết hạn để đăng ký gói mới.");
+            }
+
+            startDate = activeMembership.EndDate.AddDays(1);
+            extendedIntoMembershipId = activeMembership.Id;
+        }
+
+        var membership = MembershipFactory.Create(
+            member.Id,
+            plan,
+            startDate,
+            pricingStrategy,
+            now,
+            extendedIntoMembershipId);
 
         await membershipRepository.AddAsync(membership, ct);
         await unitOfWork.SaveChangesAsync(ct);
@@ -123,8 +162,39 @@ public sealed class MembershipService(
         var details = await membershipRepository.GetWithDetailsByIdAsync(membershipId, ct)
             ?? throw new NotFoundDomainException("Không tìm thấy hợp đồng gói tập cần xác nhận.");
 
+        if (details.Membership.Status != MembershipStatus.PendingPayment)
+        {
+            throw new DomainException("Chỉ có thể kích hoạt gói đang ở trạng thái chờ thanh toán.");
+        }
+
         var today = ToVietnamDate(_clock.GetUtcNow());
-        details.Membership.Activate(today, details.Plan.DurationDays);
+        var memberMemberships = await membershipRepository.GetTrackedByMemberIdAsync(details.Membership.MemberId, ct) ?? [];
+
+        var targetActive = memberMemberships
+            .Where(m => m.Id != details.Membership.Id && m.Status == MembershipStatus.Active && m.EndDate >= today)
+            .OrderByDescending(m => m.Id == details.Membership.ExtendedIntoMembershipId)
+            .ThenByDescending(m => m.EndDate)
+            .FirstOrDefault();
+
+        if (targetActive is not null)
+        {
+            var alreadyExtended = memberMemberships.Any(m =>
+                m.Status == MembershipStatus.Extended &&
+                m.ExtendedIntoMembershipId == targetActive.Id);
+
+            if (alreadyExtended)
+            {
+                throw new ConflictException(
+                    $"Gói tập đang hiệu lực của hội viên (hết hạn {targetActive.EndDate:dd/MM/yyyy}) đã được gia hạn cộng nối 1 lần và không thể cộng nối thêm.");
+            }
+
+            var extensionStart = targetActive.ExtendBy(details.Plan.DurationDays);
+            details.Membership.MarkAsExtendedInto(targetActive.Id, extensionStart, details.Plan.DurationDays);
+        }
+        else
+        {
+            details.Membership.Activate(today, details.Plan.DurationDays);
+        }
 
         await unitOfWork.SaveChangesAsync(ct);
 

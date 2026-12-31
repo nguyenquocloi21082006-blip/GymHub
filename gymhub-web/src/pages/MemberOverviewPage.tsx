@@ -19,6 +19,12 @@ export function MemberOverviewPage() {
   const [renderedAtMs] = useState(() => Date.now())
 
   const activeMembership = memberships.find((m) => m.status === 'Active')
+  const hasExtendedRenewal = Boolean(
+    activeMembership &&
+      memberships.some(
+        (m) => m.status === 'Extended' && m.extendedIntoMembershipId === activeMembership.id,
+      ),
+  )
   const pendingCount = memberships.filter((m) => m.status === 'PendingPayment').length
 
   const isLocked =
@@ -81,6 +87,11 @@ export function MemberOverviewPage() {
                   Hiệu lực từ <strong>{formatDateVi(activeMembership.startDate)}</strong> đến hết{' '}
                   <strong>{formatDateVi(activeMembership.endDate)}</strong>.
                 </p>
+                {hasExtendedRenewal && (
+                  <p className="text-xs font-medium text-sky-700">
+                    Đã gia hạn cộng nối 1 lần · Tổng thời hạn {activeMembership.durationDays} ngày.
+                  </p>
+                )}
                 <p className="flex items-center gap-1.5 text-xs text-emerald-700">
                   <ShieldCheck className="size-4 shrink-0" />
                   Bạn đủ điều kiện đặt các buổi tập diễn ra không quá ngày{' '}

@@ -16,6 +16,7 @@ public interface IMembershipRepository
 {
     Task<MembershipWithDetails?> GetWithDetailsByIdAsync(Guid id, CancellationToken ct = default);
     Task<IReadOnlyList<MembershipWithDetails>> GetByMemberIdAsync(Guid memberId, CancellationToken ct = default);
+    Task<IReadOnlyList<Membership>> GetTrackedByMemberIdAsync(Guid memberId, CancellationToken ct = default);
     Task<IReadOnlyList<MembershipWithDetails>> GetAllWithDetailsAsync(
         MembershipStatus? status = null,
         CancellationToken ct = default);

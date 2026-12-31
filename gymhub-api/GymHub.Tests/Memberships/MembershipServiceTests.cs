@@ -213,4 +213,218 @@ public sealed class MembershipServiceTests
         await Assert.ThrowsAsync<DomainException>(() => sut.ConfirmPaymentAsync(membershipId));
         _uow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    [Fact]
+    public async Task PurchaseAsync_WhenPendingPaymentAlreadyExists_ThrowsConflictException()
+    {
+        var anId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var an = new Member { Id = anId, FullName = "Nguyễn Văn An", Email = "an@gymhub.vn", PasswordHash = "h" };
+        var plan = new MembershipPlan { Id = planId, Name = "Gói 12 Tháng VIP", DurationDays = 365, Price = 4_800_000m };
+        var pending = new Membership
+        {
+            Id = Guid.NewGuid(),
+            MemberId = anId,
+            PlanId = planId,
+            StartDate = new DateOnly(2026, 12, 23),
+            EndDate = new DateOnly(2027, 12, 22),
+            FinalPrice = 4_800_000m,
+            Status = MembershipStatus.PendingPayment,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
+        _memberRepo.Setup(r => r.GetByIdAsync(anId, It.IsAny<CancellationToken>())).ReturnsAsync(an);
+        _planRepo.Setup(r => r.GetByIdAsync(planId, It.IsAny<CancellationToken>())).ReturnsAsync(plan);
+        _membershipRepo.Setup(r => r.GetByMemberIdAsync(anId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new MembershipWithDetails(pending, plan, an)]);
+
+        var sut = CreateSut();
+
+        await Assert.ThrowsAsync<ConflictException>(() =>
+            sut.PurchaseAsync(anId, new PurchaseMembershipRequest(planId)));
+        _membershipRepo.Verify(r => r.AddAsync(It.IsAny<Membership>(), It.IsAny<CancellationToken>()), Times.Never);
+        _uow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PurchaseAsync_WhenActiveExistsAndNotExtendedYet_CreatesStackedPendingRenewal()
+    {
+        var anId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var activeId = Guid.NewGuid();
+        var an = new Member { Id = anId, FullName = "Nguyễn Văn An", Email = "an@gymhub.vn", PasswordHash = "h" };
+        var plan = new MembershipPlan { Id = planId, Name = "Gói 12 Tháng VIP", DurationDays = 365, Price = 4_800_000m };
+        var active = new Membership
+        {
+            Id = activeId,
+            MemberId = anId,
+            PlanId = planId,
+            StartDate = new DateOnly(2026, 12, 23),
+            EndDate = new DateOnly(2027, 12, 22),
+            FinalPrice = 4_800_000m,
+            Status = MembershipStatus.Active,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
+        _memberRepo.Setup(r => r.GetByIdAsync(anId, It.IsAny<CancellationToken>())).ReturnsAsync(an);
+        _planRepo.Setup(r => r.GetByIdAsync(planId, It.IsAny<CancellationToken>())).ReturnsAsync(plan);
+        _membershipRepo.Setup(r => r.GetByMemberIdAsync(anId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new MembershipWithDetails(active, plan, an)]);
+
+        var sut = CreateSut();
+        var dto = await sut.PurchaseAsync(anId, new PurchaseMembershipRequest(planId));
+
+        Assert.Equal("PendingPayment", dto.Status);
+        Assert.Equal(activeId.ToString(), dto.ExtendedIntoMembershipId);
+        Assert.Equal("2027-12-23", dto.StartDate);
+        Assert.Equal("2028-12-21", dto.EndDate);
+        Assert.Equal(365, dto.DurationDays);
+        _uow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task PurchaseAsync_WhenActiveAlreadyExtendedOnce_ThrowsConflictException()
+    {
+        var anId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var activeId = Guid.NewGuid();
+        var an = new Member { Id = anId, FullName = "Nguyễn Văn An", Email = "an@gymhub.vn", PasswordHash = "h" };
+        var plan = new MembershipPlan { Id = planId, Name = "Gói 12 Tháng VIP", DurationDays = 365, Price = 4_800_000m };
+        var active = new Membership
+        {
+            Id = activeId,
+            MemberId = anId,
+            PlanId = planId,
+            StartDate = new DateOnly(2026, 12, 23),
+            EndDate = new DateOnly(2028, 12, 21),
+            FinalPrice = 4_800_000m,
+            Status = MembershipStatus.Active,
+            CreatedAt = DateTimeOffset.UtcNow.AddDays(-1)
+        };
+        var extendedRecord = new Membership
+        {
+            Id = Guid.NewGuid(),
+            MemberId = anId,
+            PlanId = planId,
+            StartDate = new DateOnly(2027, 12, 23),
+            EndDate = new DateOnly(2028, 12, 21),
+            FinalPrice = 4_800_000m,
+            Status = MembershipStatus.Extended,
+            ExtendedIntoMembershipId = activeId,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
+        _memberRepo.Setup(r => r.GetByIdAsync(anId, It.IsAny<CancellationToken>())).ReturnsAsync(an);
+        _planRepo.Setup(r => r.GetByIdAsync(planId, It.IsAny<CancellationToken>())).ReturnsAsync(plan);
+        _membershipRepo.Setup(r => r.GetByMemberIdAsync(anId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([
+                new MembershipWithDetails(extendedRecord, plan, an),
+                new MembershipWithDetails(active, plan, an)
+            ]);
+
+        var sut = CreateSut();
+
+        await Assert.ThrowsAsync<ConflictException>(() =>
+            sut.PurchaseAsync(anId, new PurchaseMembershipRequest(planId)));
+        _membershipRepo.Verify(r => r.AddAsync(It.IsAny<Membership>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ConfirmPaymentAsync_WhenMemberHasActiveMembership_ExtendsActiveEndDateDirectlyAndMarksOrderExtended()
+    {
+        var activeId = Guid.NewGuid();
+        var renewalId = Guid.NewGuid();
+        var an = new Member { Id = Guid.NewGuid(), FullName = "Nguyễn Văn An", Email = "an@gymhub.vn", PasswordHash = "h" };
+        var plan = new MembershipPlan { Id = Guid.NewGuid(), Name = "Gói 12 Tháng VIP", DurationDays = 365, Price = 4_800_000m };
+        var active = new Membership
+        {
+            Id = activeId,
+            MemberId = an.Id,
+            PlanId = plan.Id,
+            StartDate = new DateOnly(2026, 12, 23),
+            EndDate = new DateOnly(2027, 12, 22),
+            FinalPrice = 4_800_000m,
+            Status = MembershipStatus.Active,
+            CreatedAt = DateTimeOffset.UtcNow.AddDays(-1)
+        };
+        var renewal = new Membership
+        {
+            Id = renewalId,
+            MemberId = an.Id,
+            PlanId = plan.Id,
+            StartDate = new DateOnly(2027, 12, 23),
+            EndDate = new DateOnly(2028, 12, 21),
+            FinalPrice = 4_800_000m,
+            Status = MembershipStatus.PendingPayment,
+            ExtendedIntoMembershipId = activeId,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
+        _membershipRepo.Setup(r => r.GetWithDetailsByIdAsync(renewalId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MembershipWithDetails(renewal, plan, an));
+        _membershipRepo.Setup(r => r.GetTrackedByMemberIdAsync(an.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([renewal, active]);
+
+        var sut = CreateSut();
+        var confirmed = await sut.ConfirmPaymentAsync(renewalId);
+
+        Assert.Equal("Extended", confirmed.Status);
+        Assert.Equal(activeId.ToString(), confirmed.ExtendedIntoMembershipId);
+        Assert.Equal("2027-12-23", confirmed.StartDate);
+        Assert.Equal("2028-12-21", confirmed.EndDate);
+
+        // Gói Active cũ được cộng dồn trực tiếp EndDate thêm 365 ngày
+        Assert.Equal(MembershipStatus.Active, active.Status);
+        Assert.Equal(new DateOnly(2026, 12, 23), active.StartDate);
+        Assert.Equal(new DateOnly(2028, 12, 21), active.EndDate);
+
+        Assert.Equal(MembershipStatus.Extended, renewal.Status);
+        _uow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ConfirmPaymentAsync_WhenOriginalActiveAlreadyExpired_ActivatesNormallyFromToday()
+    {
+        var expiredId = Guid.NewGuid();
+        var pendingId = Guid.NewGuid();
+        var an = new Member { Id = Guid.NewGuid(), FullName = "Nguyễn Văn An", Email = "an@gymhub.vn", PasswordHash = "h" };
+        var plan = new MembershipPlan { Id = Guid.NewGuid(), Name = "Gói 1 Tháng Cơ Bản", DurationDays = 30, Price = 500_000m };
+        var expiredActive = new Membership
+        {
+            Id = expiredId,
+            MemberId = an.Id,
+            PlanId = plan.Id,
+            StartDate = new DateOnly(2026, 11, 20),
+            EndDate = new DateOnly(2026, 12, 19),
+            FinalPrice = 500_000m,
+            Status = MembershipStatus.Active,
+            CreatedAt = DateTimeOffset.UtcNow.AddDays(-33)
+        };
+        var pending = new Membership
+        {
+            Id = pendingId,
+            MemberId = an.Id,
+            PlanId = plan.Id,
+            StartDate = new DateOnly(2026, 12, 20),
+            EndDate = new DateOnly(2027, 1, 18),
+            FinalPrice = 500_000m,
+            Status = MembershipStatus.PendingPayment,
+            ExtendedIntoMembershipId = expiredId,
+            CreatedAt = DateTimeOffset.UtcNow.AddDays(-4)
+        };
+
+        _membershipRepo.Setup(r => r.GetWithDetailsByIdAsync(pendingId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MembershipWithDetails(pending, plan, an));
+        _membershipRepo.Setup(r => r.GetTrackedByMemberIdAsync(an.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([pending, expiredActive]);
+
+        var sut = CreateSut();
+        var confirmed = await sut.ConfirmPaymentAsync(pendingId);
+
+        Assert.Equal("Active", confirmed.Status);
+        Assert.Null(confirmed.ExtendedIntoMembershipId);
+        Assert.Equal("2026-12-23", confirmed.StartDate);
+        Assert.Equal("2027-01-21", confirmed.EndDate);
+        _uow.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

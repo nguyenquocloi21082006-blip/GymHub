@@ -59,6 +59,14 @@ public sealed class MembershipRepository(GymHubDbContext db) : IMembershipReposi
         return rows;
     }
 
+    public async Task<IReadOnlyList<Membership>> GetTrackedByMemberIdAsync(
+        Guid memberId,
+        CancellationToken ct = default) =>
+        await db.Memberships
+            .Where(m => m.MemberId == memberId)
+            .OrderByDescending(m => m.CreatedAt)
+            .ToListAsync(ct);
+
     public async Task<IReadOnlyList<MembershipWithDetails>> GetAllWithDetailsAsync(
         MembershipStatus? status = null,
         CancellationToken ct = default)

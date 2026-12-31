@@ -45,11 +45,15 @@ public sealed record MembershipDto(
     string EndDate,
     decimal FinalPrice,
     string Status,
-    string CreatedAt)
+    string CreatedAt,
+    string? ExtendedIntoMembershipId = null)
 {
     public static MembershipDto FromDetails(MembershipWithDetails details, DateOnly today)
     {
         var effectiveStatus = details.Membership.GetEffectiveStatus(today);
+        var spanDays = details.Membership.EndDate.DayNumber - details.Membership.StartDate.DayNumber + 1;
+        var durationDays = spanDays > 0 ? spanDays : details.Plan.DurationDays;
+
         return new MembershipDto(
             Id: details.Membership.Id.ToString(),
             MemberId: details.Member.Id.ToString(),
@@ -57,11 +61,12 @@ public sealed record MembershipDto(
             MemberEmail: details.Member.Email,
             PlanId: details.Plan.Id.ToString(),
             PlanName: details.Plan.Name,
-            DurationDays: details.Plan.DurationDays,
+            DurationDays: durationDays,
             StartDate: details.Membership.StartDate.ToString("yyyy-MM-dd"),
             EndDate: details.Membership.EndDate.ToString("yyyy-MM-dd"),
             FinalPrice: details.Membership.FinalPrice,
             Status: effectiveStatus.ToString(),
-            CreatedAt: details.Membership.CreatedAt.ToString("O"));
+            CreatedAt: details.Membership.CreatedAt.ToString("O"),
+            ExtendedIntoMembershipId: details.Membership.ExtendedIntoMembershipId?.ToString());
     }
 }

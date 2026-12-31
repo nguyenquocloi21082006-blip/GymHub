@@ -11,7 +11,8 @@ public enum MembershipStatus
 {
     PendingPayment,
     Active,
-    Expired
+    Expired,
+    Extended
 }
 
 public enum BookingStatus

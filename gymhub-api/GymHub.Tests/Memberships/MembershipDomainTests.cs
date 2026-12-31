@@ -110,4 +110,35 @@ public sealed class MembershipDomainTests
         Assert.True(membership.IsValidOn(new DateOnly(2026, 12, 20)));
         Assert.False(membership.IsValidOn(new DateOnly(2026, 12, 21)));
     }
+
+    [Fact]
+    public void Membership_ExtendBy_AndMarkAsExtendedInto_ExtendEndDateAndKeepHistory()
+    {
+        var annualPlan = MembershipFactory.CreatePlan("Gói 12 Tháng VIP", durationDays: 365, price: 4_800_000m);
+        var active = MembershipFactory.Create(Guid.NewGuid(), annualPlan, new DateOnly(2026, 12, 31));
+        active.Activate(new DateOnly(2026, 12, 31), annualPlan.DurationDays);
+
+        var renewal = MembershipFactory.Create(
+            active.MemberId,
+            annualPlan,
+            active.EndDate.AddDays(1),
+            extendedIntoMembershipId: active.Id);
+
+        var extensionStart = active.ExtendBy(annualPlan.DurationDays);
+        renewal.MarkAsExtendedInto(active.Id, extensionStart, annualPlan.DurationDays);
+
+        Assert.Equal(new DateOnly(2027, 12, 31), extensionStart);
+        Assert.Equal(new DateOnly(2026, 12, 31), active.StartDate);
+        Assert.Equal(new DateOnly(2028, 12, 29), active.EndDate);
+        Assert.Equal(MembershipStatus.Active, active.Status);
+
+        Assert.Equal(MembershipStatus.Extended, renewal.Status);
+        Assert.Equal(active.Id, renewal.ExtendedIntoMembershipId);
+        Assert.Equal(new DateOnly(2027, 12, 31), renewal.StartDate);
+        Assert.Equal(new DateOnly(2028, 12, 29), renewal.EndDate);
+
+        // Đơn đã chuyển sang Extended không thể gọi ExtendBy hoặc MarkAsExtendedInto lại
+        Assert.Throws<DomainException>(() => renewal.ExtendBy(30));
+        Assert.Throws<DomainException>(() => renewal.MarkAsExtendedInto(active.Id, extensionStart, 365));
+    }
 }

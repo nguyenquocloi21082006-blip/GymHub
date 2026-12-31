@@ -51,6 +51,9 @@ public sealed class Membership
     [Column("created_at")]
     public DateTimeOffset CreatedAt { get; set; }
 
+    [Column("extended_into_membership_id")]
+    public Guid? ExtendedIntoMembershipId { get; set; }
+
     public void Activate(DateOnly startDate, int durationDays)
     {
         if (Status != MembershipStatus.PendingPayment)
@@ -66,6 +69,47 @@ public sealed class Membership
         Status = MembershipStatus.Active;
         StartDate = startDate;
         EndDate = startDate.AddDays(durationDays - 1);
+        ExtendedIntoMembershipId = null;
+    }
+
+    public DateOnly ExtendBy(int additionalDays)
+    {
+        if (Status != MembershipStatus.Active)
+        {
+            throw new DomainException("Chỉ có thể gia hạn cộng nối cho gói đang hiệu lực.");
+        }
+
+        if (additionalDays <= 0)
+        {
+            throw new DomainException("Thời hạn cộng nối phải lớn hơn 0 ngày.");
+        }
+
+        var extensionStart = EndDate.AddDays(1);
+        EndDate = EndDate.AddDays(additionalDays);
+        return extensionStart;
+    }
+
+    public void MarkAsExtendedInto(Guid targetMembershipId, DateOnly extensionStart, int durationDays)
+    {
+        if (Status != MembershipStatus.PendingPayment)
+        {
+            throw new DomainException("Chỉ có thể xác nhận cộng nối cho đơn đang chờ thanh toán.");
+        }
+
+        if (targetMembershipId == Guid.Empty || targetMembershipId == Id)
+        {
+            throw new DomainException("Hợp đồng gói tập nhận gia hạn không hợp lệ.");
+        }
+
+        if (durationDays <= 0)
+        {
+            throw new DomainException("Thời hạn gói phải lớn hơn 0 ngày.");
+        }
+
+        Status = MembershipStatus.Extended;
+        ExtendedIntoMembershipId = targetMembershipId;
+        StartDate = extensionStart;
+        EndDate = extensionStart.AddDays(durationDays - 1);
     }
 
     public bool IsValidOn(DateOnly sessionDate) =>

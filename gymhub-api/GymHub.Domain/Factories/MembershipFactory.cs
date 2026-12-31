@@ -49,7 +49,8 @@ public static class MembershipFactory
         MembershipPlan plan,
         DateOnly startDate,
         IPricingStrategy? pricingStrategy = null,
-        DateTimeOffset? createdAt = null)
+        DateTimeOffset? createdAt = null,
+        Guid? extendedIntoMembershipId = null)
     {
         if (memberId == Guid.Empty)
         {
@@ -79,7 +80,8 @@ public static class MembershipFactory
             EndDate = startDate.AddDays(plan.DurationDays - 1),
             FinalPrice = finalPrice,
             Status = MembershipStatus.PendingPayment,
-            CreatedAt = createdAt ?? DateTimeOffset.UtcNow
+            CreatedAt = createdAt ?? DateTimeOffset.UtcNow,
+            ExtendedIntoMembershipId = extendedIntoMembershipId
         };
     }
 }

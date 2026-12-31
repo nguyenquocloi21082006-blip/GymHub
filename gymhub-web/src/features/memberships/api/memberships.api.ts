@@ -44,6 +44,21 @@ function addDaysIso(startIso: string, durationDays: number): string {
   return toIsoDateOnly(dt)
 }
 
+function nextDayIso(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number)
+  const dt = new Date(y, (m ?? 1) - 1, d ?? 1)
+  dt.setDate(dt.getDate() + 1)
+  return toIsoDateOnly(dt)
+}
+
+function diffDaysInclusive(startIso: string, endIso: string): number {
+  const [sy, sm, sd] = startIso.split('-').map(Number)
+  const [ey, em, ed] = endIso.split('-').map(Number)
+  const start = Date.UTC(sy, (sm ?? 1) - 1, sd ?? 1)
+  const end = Date.UTC(ey, (em ?? 1) - 1, ed ?? 1)
+  return Math.max(1, Math.round((end - start) / 86_400_000) + 1)
+}
+
 function calculateDemoPrice(basePrice: number, promoCode?: string): number {
   const normalized = promoCode?.trim().toUpperCase() ?? ''
   if (!normalized) {
@@ -132,21 +147,52 @@ export const membershipsApi = {
 
       const finalPrice = calculateDemoPrice(plan.price, payload.promoCode)
       const currentUser = useAuthStore.getState().user
+      const memberId = currentUser?.id ?? 'demo-member-1'
       const todayIso = toIsoDateOnly(new Date())
+      const existing = demoMembershipsStore.filter((m) => m.memberId === memberId)
+
+      if (existing.some((m) => m.status === 'PendingPayment')) {
+        throw new ApiError(
+          'Bạn đang có một đơn đăng ký gói tập chờ thanh toán. Vui lòng hoàn tất thanh toán tại quầy trước khi đăng ký thêm.',
+          { status: 409, code: 'CONFLICT' },
+        )
+      }
+
+      const activeMembership = existing
+        .filter((m) => m.status === 'Active' && m.endDate >= todayIso)
+        .sort((a, b) => b.endDate.localeCompare(a.endDate))[0]
+
+      let startDate = todayIso
+      let extendedIntoMembershipId: string | null = null
+
+      if (activeMembership) {
+        const alreadyExtended = existing.some(
+          (m) => m.status === 'Extended' && m.extendedIntoMembershipId === activeMembership.id,
+        )
+        if (alreadyExtended) {
+          throw new ApiError(
+            `Gói tập hiện tại của bạn (hết hạn ${activeMembership.endDate}) đã được gia hạn cộng nối 1 lần. Vui lòng đợi gói hiện tại hết hạn để đăng ký gói mới.`,
+            { status: 409, code: 'CONFLICT' },
+          )
+        }
+        startDate = nextDayIso(activeMembership.endDate)
+        extendedIntoMembershipId = activeMembership.id
+      }
 
       const created: Membership = {
         id: `mem-${Date.now()}`,
-        memberId: currentUser?.id ?? 'demo-member-1',
+        memberId,
         memberName: currentUser?.fullName ?? 'Nguyễn Minh An',
         memberEmail: currentUser?.email ?? 'an.member@gymhub.vn',
         planId: plan.id,
         planName: plan.name,
         durationDays: plan.durationDays,
-        startDate: todayIso,
-        endDate: addDaysIso(todayIso, plan.durationDays),
+        startDate,
+        endDate: addDaysIso(startDate, plan.durationDays),
         finalPrice,
         status: 'PendingPayment',
         createdAt: new Date().toISOString(),
+        extendedIntoMembershipId,
       }
 
       demoMembershipsStore = [created, ...demoMembershipsStore]
@@ -211,11 +257,55 @@ export const membershipsApi = {
       }
 
       const todayIso = toIsoDateOnly(new Date())
+      const memberRecords = demoMembershipsStore.filter((m) => m.memberId === existing.memberId)
+      const targetActive = memberRecords
+        .filter((m) => m.id !== existing.id && m.status === 'Active' && m.endDate >= todayIso)
+        .sort((a, b) => {
+          const aMatch = a.id === existing.extendedIntoMembershipId ? 1 : 0
+          const bMatch = b.id === existing.extendedIntoMembershipId ? 1 : 0
+          return bMatch - aMatch || b.endDate.localeCompare(a.endDate)
+        })[0]
+
+      if (targetActive) {
+        const alreadyExtended = memberRecords.some(
+          (m) => m.status === 'Extended' && m.extendedIntoMembershipId === targetActive.id,
+        )
+        if (alreadyExtended) {
+          throw new ApiError(
+            `Gói tập đang hiệu lực của hội viên (hết hạn ${targetActive.endDate}) đã được gia hạn cộng nối 1 lần và không thể cộng nối thêm.`,
+            { status: 409, code: 'CONFLICT' },
+          )
+        }
+
+        const extensionStart = nextDayIso(targetActive.endDate)
+        const extensionEnd = addDaysIso(extensionStart, existing.durationDays)
+        const updatedActive: Membership = {
+          ...targetActive,
+          endDate: extensionEnd,
+          durationDays: diffDaysInclusive(targetActive.startDate, extensionEnd),
+        }
+        const updatedRenewal: Membership = {
+          ...existing,
+          status: 'Extended',
+          extendedIntoMembershipId: targetActive.id,
+          startDate: extensionStart,
+          endDate: extensionEnd,
+        }
+
+        demoMembershipsStore = demoMembershipsStore.map((m) => {
+          if (m.id === targetActive.id) return updatedActive
+          if (m.id === existing.id) return updatedRenewal
+          return m
+        })
+        return updatedRenewal
+      }
+
       const updated: Membership = {
         ...existing,
         status: 'Active',
         startDate: todayIso,
         endDate: addDaysIso(todayIso, existing.durationDays),
+        extendedIntoMembershipId: null,
       }
       demoMembershipsStore = demoMembershipsStore.map((m) =>
         m.id === membershipId ? updated : m,

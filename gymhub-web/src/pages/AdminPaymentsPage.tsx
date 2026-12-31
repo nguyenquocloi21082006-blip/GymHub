@@ -17,8 +17,18 @@ import { Input } from '@/shared/ui/input'
 import { Badge } from '@/shared/ui/badge'
 
 function renderStatusBadge(status: MembershipStatus) {
-  const labels = { Active: 'Đang hiệu lực', PendingPayment: 'Chờ thu', Expired: 'Hết hạn' }
-  const colors = { Active: 'bg-emerald-100 text-emerald-800', PendingPayment: 'bg-amber-100 text-amber-900', Expired: 'bg-muted text-muted-foreground' }
+  const labels: Record<MembershipStatus, string> = {
+    Active: 'Đang hiệu lực',
+    PendingPayment: 'Chờ thu',
+    Expired: 'Hết hạn',
+    Extended: 'Đã cộng nối',
+  }
+  const colors: Record<MembershipStatus, string> = {
+    Active: 'bg-emerald-100 text-emerald-800',
+    PendingPayment: 'bg-amber-100 text-amber-900',
+    Expired: 'bg-muted text-muted-foreground',
+    Extended: 'bg-sky-100 text-sky-900',
+  }
   return <Badge className={colors[status]}>{labels[status]}</Badge>
 }
 
@@ -46,7 +56,10 @@ export function AdminPaymentsPage() {
       const confirmed = await confirmPaymentMutation.mutateAsync(membershipId)
       setPaymentFeedback({
         type: 'success',
-        text: `Đã xác nhận thu tiền cho ${confirmed.memberName}. Gói "${confirmed.planName}" đang hiệu lực (${formatDateVi(confirmed.startDate)} → ${formatDateVi(confirmed.endDate)}).`,
+        text:
+          confirmed.status === 'Extended'
+            ? `Đã xác nhận thu tiền gia hạn cho ${confirmed.memberName}. Đã cộng nối "${confirmed.planName}" (${formatDateVi(confirmed.startDate)} → ${formatDateVi(confirmed.endDate)}) vào gói đang hiệu lực.`
+            : `Đã xác nhận thu tiền cho ${confirmed.memberName}. Gói "${confirmed.planName}" đang hiệu lực (${formatDateVi(confirmed.startDate)} → ${formatDateVi(confirmed.endDate)}).`,
       })
     } catch (err) {
       if (err instanceof ApiError) {
@@ -91,7 +104,15 @@ export function AdminPaymentsPage() {
           <tr>{['Hội viên','Gói đăng ký','Số tiền','Trạng thái',''].map(label => <th className="p-3" key={label}>{label}</th>)}</tr></thead>
           <tbody>{rows.map(m => <tr key={m.id} className="grid gap-2 border-b p-4 last:border-0 md:table-row [&>td]:md:p-3">
             <td><strong>{m.memberName}</strong><small className="block break-all text-muted-foreground">{m.memberEmail}</small></td>
-            <td><strong>{m.planName}</strong><small className="block text-muted-foreground">{new Date(m.createdAt).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'short'})}</small></td>
+            <td>
+              <strong>{m.planName}</strong>
+              {m.extendedIntoMembershipId && (
+                <small className="block font-medium text-sky-700">
+                  Gia hạn cộng nối ({formatDateVi(m.startDate)} → {formatDateVi(m.endDate)})
+                </small>
+              )}
+              <small className="block text-muted-foreground">{new Date(m.createdAt).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'short'})}</small>
+            </td>
             <td className="whitespace-nowrap font-semibold tabular-nums">{formatCurrencyVnd(m.finalPrice)}</td>
             <td>{renderStatusBadge(m.status)}</td>
             <td>{m.status === 'PendingPayment' && <Button size="sm" onClick={() => { setConfirmingId(m.id); receipt.current?.showModal() }}>Xác nhận thu</Button>}</td>
@@ -101,7 +122,13 @@ export function AdminPaymentsPage() {
     <dialog ref={receipt} aria-labelledby="receipt-title" className={modalClass} onCancel={e => { if (confirmPaymentMutation.isPending) e.preventDefault() }}>
       <h2 className="text-xl font-semibold" id="receipt-title">Xác nhận đã thu tiền?</h2>
       {selected && <div className="my-4 space-y-1 rounded-xl bg-muted p-4"><strong>{selected.memberName}</strong><small className="block">{selected.memberEmail}</small><p>{selected.planName}</p><b className="text-2xl">{formatCurrencyVnd(selected.finalPrice)}</b></div>}
-      <p className="text-sm">{selected?.status === 'PendingPayment' ? 'Gói sẽ có hiệu lực sau khi bạn xác nhận.' : 'Gói này không còn chờ thu tiền.'}</p>
+      <p className="text-sm">
+        {selected?.status === 'PendingPayment'
+          ? selected.extendedIntoMembershipId
+            ? 'Đơn gia hạn cộng nối: số ngày của gói sẽ được cộng trực tiếp vào hạn gói đang hiệu lực của hội viên.'
+            : 'Gói sẽ có hiệu lực sau khi bạn xác nhận.'
+          : 'Gói này không còn chờ thu tiền.'}
+      </p>
       <div className="mt-5 flex justify-end gap-2"><Button autoFocus variant="outline" disabled={confirmPaymentMutation.isPending} onClick={() => receipt.current?.close()}>Quay lại</Button>
         <Button disabled={confirmPaymentMutation.isPending || selected?.status !== 'PendingPayment'} onClick={() => selected && handleConfirmPayment(selected.id)}>{confirmPaymentMutation.isPending ? 'Đang xác nhận…' : 'Đã thu đủ tiền'}</Button></div>
     </dialog>

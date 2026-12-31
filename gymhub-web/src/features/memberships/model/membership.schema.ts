@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const membershipStatusSchema = z.enum(['PendingPayment', 'Active', 'Expired'])
+export const membershipStatusSchema = z.enum(['PendingPayment', 'Active', 'Expired', 'Extended'])
 export type MembershipStatus = z.infer<typeof membershipStatusSchema>
 
 export const membershipPlanSchema = z.object({
@@ -26,6 +26,7 @@ export const membershipSchema = z.object({
   finalPrice: z.number().nonnegative(),
   status: membershipStatusSchema,
   createdAt: z.string(),
+  extendedIntoMembershipId: z.string().nullable().optional(),
 })
 
 export type Membership = z.infer<typeof membershipSchema>
